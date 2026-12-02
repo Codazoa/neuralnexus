@@ -31,4 +31,24 @@ run_migrate || {
   npx prisma migrate deploy
 }
 
+# 3. Session signing secret (issue #62): sessions are stateless HMAC
+#    tokens, so the signing secret is the only barrier to cookie
+#    forgery — and the old hardcoded default was committed to a public
+#    repo. The app now refuses to run in production without
+#    NN_SESSION_SECRET. If the operator has not supplied one, generate
+#    a stable random secret on first boot and persist it under /data so
+#    it survives container rebuilds. Rotating it (wipe the file/volume,
+#    or set the env var explicitly) invalidates all existing cookies —
+#    that reset is intended.
+if [ -z "${NN_SESSION_SECRET:-}" ]; then
+  SECRET_FILE="/data/.nn_session_secret"
+  if [ ! -s "$SECRET_FILE" ]; then
+    openssl rand -hex 32 > "$SECRET_FILE"
+    chmod 600 "$SECRET_FILE"
+    echo "generated session secret at $SECRET_FILE"
+  fi
+  NN_SESSION_SECRET="$(cat "$SECRET_FILE")"
+  export NN_SESSION_SECRET
+fi
+
 exec npx next start -p "${PORT:-3000}" -H 0.0.0.0
