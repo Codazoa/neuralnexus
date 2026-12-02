@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireUser } from '@/lib/key';
+import { assertSafeFeedUrl, safeFeedError } from '@/lib/ssrf';
 import Parser from 'rss-parser';
 import { channelFromFeedUrl, extractChannelNameFromHtml } from '@/lib/youtube';
 
@@ -334,6 +335,12 @@ function sortByPubDateDesc(items: FeedItem[]): FeedItem[] {
 
 /** Fetch + parse a remote feed. Throws on any failure (network or parse). */
 async function freshFeed(url: string) {
+  // issue #62 (SSRF): re-check at fetch time. The url was validated when the
+  // feed was added, but re-validating here (a) covers feeds added before the
+  // guard existed, and (b) shrinks the DNS-rebinding window to the
+  // check-then-connect moment. A rejected url surfaces as a generic
+  // failedFeeds entry via safeFeedError below.
+  await assertSafeFeedUrl(url);
   const parser = new Parser(PARSER_OPTS);
   const feed = await parser.parseURL(url);
   if (!feed) throw new Error('empty feed');
@@ -537,7 +544,9 @@ export async function GET(req: NextRequest) {
       failedFeeds.push({
         label,
         url: row.feed_url,
-        error: attemptError instanceof Error ? attemptError.message : String(attemptError),
+        // issue #62: generic error only — the raw upstream error text used to
+        // be echoed here, which made this endpoint a port-scan oracle.
+        error: safeFeedError(attemptError),
       });
     })
   );
