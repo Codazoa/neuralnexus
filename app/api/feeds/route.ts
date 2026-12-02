@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { requireUser } from '@/lib/key';
+import { assertSafeFeedUrl } from '@/lib/ssrf';
 import { isYouTubeChannelUrl, resolveYouTubeChannel } from '@/lib/youtube';
 import { isRedditCommunityUrl, resolveRedditFeed } from '@/lib/reddit';
 import { fetchFeedTitle } from '@/lib/feedmeta';
@@ -87,6 +88,19 @@ export async function PUT(request: NextRequest) {
     }
   } else {
     resolved = false;
+  }
+
+  // issue #62 (SSRF): the url we are about to store will be fetched
+  // server-side — now (fetchFeedTitle) and on every refresh
+  // (/api/feeds/links). Reject anything that resolves to a loopback,
+  // private, link-local or other reserved range before any fetch happens.
+  try {
+    await assertSafeFeedUrl(feedUrl);
+  } catch (e) {
+    return NextResponse.json(
+      { error: e instanceof Error ? e.message : 'Invalid feed url' },
+      { status: 400 }
+    );
   }
 
   // Learn a human-friendly name for the feed (issue #26) before we store it:

@@ -7,7 +7,7 @@
 //   authenticate without the raw key.
 // - API routes also accept `Authorization: Bearer <key>` as a fallback.
 
-import { createHash, createHmac, timingSafeEqual } from 'crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'crypto';
 import { cookies } from 'next/headers';
 import type { NextRequest } from 'next/server';
 import { prisma } from './prisma';
@@ -15,10 +15,49 @@ import { prisma } from './prisma';
 export const AUTH_COOKIE = 'nn_auth';
 export const SESSION_MAX_AGE = 60 * 60 * 24 * 30; // 30 days
 
-// Insecure default keeps the local app working with zero config.
-// If you ever expose this machine's port publicly, set NN_SESSION_SECRET.
+// Session signing secret.
+//
+// Security: sessions are stateless HMAC-signed tokens (see signSession /
+// verifySession) with no server-side store and no revocation. The signing
+// secret is therefore the ONLY thing standing between an attacker and
+// minting a valid session cookie.
+//
+// There used to be a hardcoded insecure default here that kept the app
+// working with zero config. That default was committed to a public repo,
+// so anyone could read it and forge session cookies for any user — the
+// "convenience" was an account-takeover hole. We no longer fall back to a
+// shared constant: in production we refuse to run without an explicit
+// secret, and in non-production we derive a per-process secret (still
+// unique, still not a known constant) so local/dev keeps working with zero
+// config while never shipping the same guessable value.
 function sessionSecret(): string {
-  return process.env.NN_SESSION_SECRET || 'neuralnexus-local-insecure-secret';
+  const fromEnv = process.env.NN_SESSION_SECRET;
+  if (fromEnv && fromEnv.trim()) {
+    return fromEnv;
+  }
+  if (process.env.NODE_ENV === 'production') {
+    // Fail closed: an unconfigured production instance would otherwise let
+    // anyone forge sessions. Crash loudly at the first authenticated call
+    // (boot path in practice) rather than silently running insecurely.
+    throw new Error(
+      'NN_SESSION_SECRET is not set. Refusing to run: session cookies are ' +
+        'HMAC-signed with this secret, and without it the instance is ' +
+        'trivially forgeable. Set NN_SESSION_SECRET to a random string of ' +
+        '32+ characters (e.g. `openssl rand -hex 32`) and restart.'
+    );
+  }
+  // Non-production: per-process random secret. Changes on every restart,
+  // which invalidates in-flight dev sessions — acceptable for local use,
+  // and strictly safer than a committed constant.
+  return randomSessionSecret();
+}
+
+let _devSecret: string | null = null;
+function randomSessionSecret(): string {
+  if (!_devSecret) {
+    _devSecret = `dev-${randomBytes(32).toString('base64url')}`;
+  }
+  return _devSecret;
 }
 
 export function sha256Hex(value: string): string {

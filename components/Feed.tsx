@@ -1,4 +1,5 @@
 import React from "react";
+import DOMPurify from "dompurify";
 import { relativeAge } from "@/lib/relativeAge";
 import { decodeHtmlEntities } from "@/lib/htmlentities";
 
@@ -151,6 +152,21 @@ const Feed: React.FC<FeedProps> = ({
   // issue #33: clicking a feed entry expands it and shows the content field.
   const [expanded, setExpanded] = React.useState(false);
 
+  // issue #62 (stored XSS): `content` is raw HTML from an arbitrary remote
+  // feed, previously handed straight to dangerouslySetInnerHTML — any feed
+  // (or an injected feed) could execute script in the app's origin with the
+  // session cookie attached. Sanitize with DOMPurify before render.
+  //
+  // This is a client-only guard: DOMPurify needs a DOM, and the content div
+  // is only rendered after a user click (client-side state), so the SSR HTML
+  // never contains feed HTML. On the server we return null and simply render
+  // nothing (the card body is collapsed there regardless).
+  const safeContent = React.useMemo(() => {
+    if (!content) return null;
+    if (typeof window === "undefined") return null; // SSR — never emitted
+    return DOMPurify.sanitize(content, { ADD_ATTR: ["target"] });
+  }, [content]);
+
   // issue #44: feed titles routinely arrive with (double) HTML character
   // references — e.g. a curly apostrophe as the literal 7 chars `&#8217;`.
   // The title is rendered as plain React text (not innerHTML), so React shows
@@ -279,7 +295,7 @@ const Feed: React.FC<FeedProps> = ({
             {hasContent ? (
               <div
                 className="nn-article space-y-2 pr-1 text-sm leading-relaxed"
-                dangerouslySetInnerHTML={{ __html: content! }}
+                dangerouslySetInnerHTML={{ __html: safeContent ?? "" }}
               />
             ) : (
               <p className="nn-mut text-sm italic">
