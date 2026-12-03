@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import DropDownMenu from '@/components/DropDownMenu';
+import NewPostButton from '@/components/NewPostButton';
 import RefreshButton from '@/components/RefreshButton';
 import ThemeToggle from '@/components/ThemeToggle';
 
@@ -14,6 +15,9 @@ export default function NavMenu() {
         </Link>
         <div className="flex items-center gap-2">
           <RefreshButton />
+          {/* issue #66: post affordance — icon-only on phones, labeled from
+               sm up. Opens the PostComposer sheet. */}
+          <NewPostButton />
           <ThemeToggle />
           <DropDownMenu />
         </div>
