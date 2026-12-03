@@ -7,6 +7,7 @@ import { Fragment } from 'react';
 const links = [
   { href: '/', label: 'Home' },
   { href: '/myfeed', label: 'My Feed' },
+  { href: '/profile', label: 'Profile' },
   { href: '/preferences/feeds', label: 'Feeds' },
   { href: '/about', label: 'About' },
 ]
