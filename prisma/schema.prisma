@@ -18,6 +18,7 @@ model User {
   categories Category[]
   feeds      Feeds[]
   readState  ReadState[]
+  posts      Post[]
 }
 
 model ApiKey {
@@ -87,4 +88,44 @@ model ReadState {
   user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@unique([userId, itemId])
+}
+
+// User-authored posts (spec 2026-12-02, M2 posting core).
+//
+// Local-first: posts are written and stored locally with no pod
+// connection (spec req 8). Publishing to a Solid pod is a later
+// milestone — `podPublished` / `podResourceId` track that sync without
+// changing the local read path.
+model Post {
+  id            String      @id @default(cuid())
+  userId        String
+  bodyMarkdown  String
+  visibility    String      @default("public") // "public" | "locked"
+  podPublished  Boolean     @default(false)
+  podResourceId String?
+  createdAt     DateTime    @default(now())
+  updatedAt     DateTime    @updatedAt
+  user          User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  images        PostImage[]
+
+  @@index([userId, createdAt])
+}
+
+// Images attached to a post.
+//
+// The bytes live as **files on the /data volume** (storageKey = filename
+// under /data/uploads), not in the DB: Prisma's SQLite connector has no
+// Bytes type, and keeping multi-MB blobs out of the SQLite file keeps the
+// cache volume lean and makes image serving a plain file stream.
+model PostImage {
+  id         String   @id @default(cuid())
+  postId     String
+  storageKey String   @unique
+  mimeType   String
+  sizeBytes  Int
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now())
+  post       Post     @relation(fields: [postId], references: [id], onDelete: Cascade)
+
+  @@index([postId])
 }
