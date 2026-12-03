@@ -60,6 +60,19 @@ export function newStorageKey(mime: string): string {
 }
 
 /**
+ * MIME type for a storageKey, from its generated extension (issue #67:
+ * serving the user avatar, whose row stores only the key). Null when the
+ * extension is not one we would have generated (foreign/corrupt key).
+ */
+export function mimeFromStorageKey(key: string): string | null {
+  const ext = path.extname(key).slice(1).toLowerCase();
+  for (const [mime, e] of Object.entries(MIME_EXT)) {
+    if (e === ext) return mime;
+  }
+  return null;
+}
+
+/**
  * Absolute path for a storageKey, confined to the uploads dir.
  * Throws on anything that would escape it (corrupt/foreign row).
  */

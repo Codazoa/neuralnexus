@@ -1,13 +1,14 @@
+import Markdown from './Markdown';
 import { relativeAge } from '@/lib/relativeAge';
 import type { PostDto } from './PostComposer';
 
 /**
  * Minimal reader card for one of the user's own posts (issue #66).
  *
- * It renders the markdown source as plain text (full markdown rendering is
- * issue #67's reader integration), the attached images via the uploads
- * route, and a lock chip when the post is locked. The "You" chip mirrors the
- * Feed's SourceChip so posts read as first-class entries in the timeline.
+ * Markdown is rendered sanitized (issue #67 — same guard class as the feed
+ * XSS fix #63), images render via the uploads route, and a lock chip marks
+ * locked posts. The "You" chip mirrors the Feed's SourceChip so posts read
+ * as first-class entries in the timeline.
  */
 export default function MyPostCard({ post }: { post: PostDto }) {
   return (
@@ -54,9 +55,7 @@ export default function MyPostCard({ post }: { post: PostDto }) {
         </span>
       </div>
       <div className="px-5 py-4">
-        <p className="nn-text whitespace-pre-wrap break-words text-[15px] leading-relaxed">
-          {post.bodyMarkdown}
-        </p>
+        <Markdown source={post.bodyMarkdown} className="nn-article break-words text-[15px] leading-relaxed" />
       </div>
       {post.images.length > 0 && (
         <div

@@ -159,18 +159,45 @@ export default function MyFeed() {
   // item shows if it matches ANY of the selected names.
   const visible =
     activeCategories.size === 0
-      ? articles
+    ? articles
       : articles.filter((a) =>
           (a.feedCategories || []).some((n) =>
             activeCategories.has(n.toLowerCase())
           )
         );
 
+  // issue #67: ONE timeline. The user's own posts are interleaved with feed
+  // items by date (newest first), so the reader is a single list — posts are
+  // first-class entries (their own "You" card), not a pinned block. Posts are
+  // not category-filterable (they are authored content, not feed items), so
+  // they stay in the timeline whatever the category selection is.
+  type TimelineEntry =
+    | { kind: 'feed'; key: string; article: Article }
+    | { kind: 'post'; key: string; post: PostDto };
+  const timeline: TimelineEntry[] = (() => {
+    const entries: TimelineEntry[] = visible.map((a, i) => ({
+      kind: 'feed' as const,
+      key: `f:${i}:${a.id || a.link || a.title || ''}`,
+      article: a,
+    }));
+    for (const p of myPosts) {
+      entries.push({ kind: 'post', key: `p:${p.id}`, post: p });
+    }
+    const time = (e: TimelineEntry) =>
+      e.kind === 'post'
+        ? new Date(e.post.createdAt).getTime()
+        : e.article.pubDate
+          ? new Date(e.article.pubDate).getTime()
+          : 0; // undated feed items sink to the bottom
+    return entries.sort((a, b) => time(b) - time(a));
+  })();
+
   // Issue #38: pagination restored (per-page cap from issue #51's selector,
-  // capped at MAX_PAGES — issue #56). `visible` is filtered by the active
-  // categories; clamp the page we render to what actually exists so a stale
-  // page index never shows an empty list.
-  const capped = Math.min(MAX_PAGES * pageSize, visible.length);
+  // capped at MAX_PAGES — issue #56). `timeline` is the category-filtered
+  // feed items plus the user's own posts (issue #67), date-sorted; clamp the
+  // page we render to what actually exists so a stale page index never shows
+  // an empty list.
+  const capped = Math.min(MAX_PAGES * pageSize, timeline.length);
   const max_pages = Math.max(1, Math.ceil(capped / pageSize));
   const safePage = Math.max(1, Math.min(page, max_pages));
   const changePage = (delta: number) =>
@@ -511,12 +538,6 @@ export default function MyFeed() {
         )}
 
         <div className="mt-5 space-y-3">
-          {/* issue #66: the user's own posts, newest first — at the top of
-               the list (above the feed's pagination) so they stay visible
-               while paging. Full markdown rendering + interleaving is #67. */}
-          {myPosts.map((post) => (
-            <MyPostCard key={post.id} post={post} />
-          ))}
           {/* Top pagination (issue #40): same First/Prev/Next/Last controls as
                the bottom, for quick page switching without scrolling. Only
                shown when more than one page exists. */}
@@ -529,7 +550,7 @@ export default function MyFeed() {
             </p>
           )}
 
-          {!loading && visible.length === 0 && !error && (
+          {!loading && timeline.length === 0 && !error && (
             <p className="nn-surface-2 nn-border rounded-lg px-4 py-6 text-center text-sm">
               <span className="nn-mut">
                 {activeCategories.size > 0
@@ -539,25 +560,41 @@ export default function MyFeed() {
             </p>
           )}
 
-          {visible.slice((safePage - 1) * pageSize, safePage * pageSize).map((item, i) => (
-            <Feed
-              key={item.id || item.link || i}
-              title={item.title || '(untitled)'}
-              link={item.link || '#'}
-              date={item.pubDate ? new Date(item.pubDate) : new Date(0)}
-              source={item.source}
-              thumbnail={item.thumbnail}
-              videoId={item.videoId}
-              media={item.media}
-              content={item.content}
-              isRead={item.id ? readIds.has(item.id) : false}
-              onToggleRead={
-                item.id
-                  ? (read) => toggleRead(item.id as string, read)
-                  : undefined
-              }
-            />
-          ))}
+          {/* issue #67: the ONE timeline — feed items and the user's own
+               posts interleaved by date (newest first). */}
+          {timeline
+            .slice((safePage - 1) * pageSize, safePage * pageSize)
+            .map((entry) =>
+              entry.kind === 'post' ? (
+                <MyPostCard key={entry.key} post={entry.post} />
+              ) : (
+                <Feed
+                  key={entry.key}
+                  title={entry.article.title || '(untitled)'}
+                  link={entry.article.link || '#'}
+                  date={
+                    entry.article.pubDate
+                      ? new Date(entry.article.pubDate)
+                      : new Date(0)
+                  }
+                  source={entry.article.source}
+                  thumbnail={entry.article.thumbnail}
+                  videoId={entry.article.videoId}
+                  media={entry.article.media}
+                  content={entry.article.content}
+                  isRead={
+                    entry.article.id
+                      ? readIds.has(entry.article.id)
+                      : false
+                  }
+                  onToggleRead={
+                    entry.article.id
+                      ? (read) => toggleRead(entry.article.id as string, read)
+                      : undefined
+                  }
+                />
+              )
+            )}
         </div>
 
         {/* Bottom pagination (issue #38): caps the mounted DOM so /myfeed
