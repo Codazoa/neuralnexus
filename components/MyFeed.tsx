@@ -1,7 +1,10 @@
 'use client';
 
 import Feed from './Feed';
+import MyPostCard from './MyPostCard';
 import { REFRESH_EVENTS } from './RefreshButton';
+import { POST_CREATED_EVENTS } from './NewPostButton';
+import type { PostDto } from './PostComposer';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 interface Article {
@@ -128,6 +131,12 @@ export default function MyFeed() {
   // localStorage, because read-state is deliberately scoped per reader, not
   // per browser, and must survive an app restart via the cache DB (ADR-002).
   const [readIds, setReadIds] = useState<Set<string>>(() => new Set());
+
+  // issue #66: the user's own posts (newest first) — rendered at the top of
+  // the list alongside feed items. Loaded from the posts API (issue #65)
+  // once on mount and updated in place when the composer emits a
+  // post-created event, so a new post shows up immediately.
+  const [myPosts, setMyPosts] = useState<PostDto[]>([]);
 
   // Union of category names across loaded feeds (case-insensitively unique,
   // insertion order preserved — the order feeds were added in).
@@ -327,6 +336,50 @@ export default function MyFeed() {
     loadReadState();
   }, [loadReadState]);
 
+  // issue #66: load the user's own posts once on mount. Independent of the
+  // articles fetch so a posts hiccup never blocks the feed list; 401 (signed
+  // out) or a failed load just leaves the list without posts.
+  const loadMyPosts = useCallback(async () => {
+    try {
+      const res = await fetch('/api/posts?limit=10', { method: 'GET' });
+      if (res.status === 401) return;
+      const data = (await res.json().catch(() => null)) as
+        | { posts?: PostDto[] }
+        | null;
+      if (data && Array.isArray(data.posts)) setMyPosts(data.posts);
+    } catch {
+      // Best-effort — same stance as the read-state load above.
+    }
+  }, []);
+
+  useEffect(() => {
+    loadMyPosts();
+  }, [loadMyPosts]);
+
+  // issue #66: when the composer (top nav) posts a new post, it broadcasts
+  // the created post on a window event — prepend it here so it appears in
+  // the feed immediately without a reload (deduped by id).
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handler = (e: Event) => {
+      const post = (e as CustomEvent<PostDto>).detail;
+      if (post && typeof post === 'object' && post.id) {
+        setMyPosts((prev) => [
+          post,
+          ...prev.filter((p) => p.id !== post.id),
+        ]);
+      }
+    };
+    for (const name of POST_CREATED_EVENTS) {
+      window.addEventListener(name, handler);
+    }
+    return () => {
+      for (const name of POST_CREATED_EVENTS) {
+        window.removeEventListener(name, handler);
+      }
+    };
+  }, []);
+
   // issue #60: flip one item. Optimistic (set local state first) then persist;
   // revert the row if the server refuses (e.g. 401) so the UI never lies.
   const toggleRead = useCallback((itemId: string, read: boolean) => {
@@ -458,6 +511,12 @@ export default function MyFeed() {
         )}
 
         <div className="mt-5 space-y-3">
+          {/* issue #66: the user's own posts, newest first — at the top of
+               the list (above the feed's pagination) so they stay visible
+               while paging. Full markdown rendering + interleaving is #67. */}
+          {myPosts.map((post) => (
+            <MyPostCard key={post.id} post={post} />
+          ))}
           {/* Top pagination (issue #40): same First/Prev/Next/Last controls as
                the bottom, for quick page switching without scrolling. Only
                shown when more than one page exists. */}
