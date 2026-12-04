@@ -1,0 +1,95 @@
+--- a/lib/models/solid-host.mjs
++++ b/lib/models/solid-host.mjs
+@@ -25,6 +25,16 @@
+     if (!this.parsedUri) {
+       throw TypeError('Cannot construct account, host not initialized with serverUri')
+     }
++    // [issue-68 spike patch] Upstream builds `<name>.<host>`, which is an invalid
++    // hostname when <host> is a bare IP (`new URL` throws and the server process
++    // crashes during account creation). On an IP-only home server we use the
++    // classic path-based pod layout instead: http://<host>/<name>
++    if (isIpHostname(this.hostname)) {
++      // Trailing slash: accountWebIdFor does new URL('/profile/card#me',
++      // accountUri), which only lands inside the pod with a slash-terminated
++      // base path.
++      return this.parsedUri.protocol + '//' + this.host + '/' + accountName + '/'
++    }
+     return this.parsedUri.protocol + '//' + accountName + '.' + this.host
+   }
+ 
+@@ -48,6 +58,11 @@
+ 
+   get cookieDomain () {
+     let cookieDomain = null
++    // [issue-68 spike patch] An IP is not a valid cookie domain (RFC 6265);
++    // leave the session cookie host-only when the server runs on a bare IP.
++    if (isIpHostname(this.hostname)) {
++      return null
++    }
+     if (this.hostname.split('.').length > 1) {
+       cookieDomain = '.' + this.hostname
+     }
+@@ -60,4 +75,10 @@
+   return match ? match[1] : ''
+ }
+ 
++// [issue-68 spike patch] true for bare IPv4/IPv6 hostnames (no DNS labels),
++// i.e. hosts where `<name>.<host>` subdomain pod URIs are impossible.
++function isIpHostname (hostname) {
++  return /^\d{1,3}(\.\d{1,3}){3}$/.test(hostname) || hostname.startsWith('[')
++}
++
+ export default SolidHost
+--- a/lib/models/account-manager.mjs
++++ b/lib/models/account-manager.mjs
+@@ -54,8 +54,14 @@
+   }
+ 
+   accountDirFor (accountName) {
+-    const { hostname } = new URL(this.accountUriFor(accountName))
+-    return this.store.resourceMapper.resolveFilePath(hostname)
++    const accountUri = new URL(this.accountUriFor(accountName))
++    // [issue-68 spike patch] Path-based pods (IP hosts): the account dir lives
++    // under <hostname>/<username>/ so the LDP's req.hostname-keyed mapping
++    // (resolveFilePath) resolves /<username>/... into it.
++    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(accountUri.hostname)) {
++      return this.store.resourceMapper.resolveFilePath(accountUri.hostname, accountUri.pathname)
++    }
++    return this.store.resourceMapper.resolveFilePath(accountUri.hostname)
+   }
+ 
+   accountUriFor (accountName) {
+@@ -172,6 +178,10 @@
+       return DEFAULT_ADMIN_USERNAME
+     }
+     const profileUrl = new URL(webId)
++    // [issue-68 spike patch] Path-based pod (IP host): /<username>/profile/card#me
++    if (/^\d{1,3}(\.\d{1,3}){3}$/.test(profileUrl.hostname)) {
++      return profileUrl.pathname.split('/').filter(Boolean)[0]
++    }
+     const hostname = profileUrl.hostname
+     return hostname.split('.')[0]
+   }
+--- a/lib/api/authn/webid-oidc.mjs
++++ b/lib/api/authn/webid-oidc.mjs
+@@ -33,7 +33,19 @@
+ 
+   // Store initialization function to be called after server starts listening
+   // (OIDC client registration needs the server to be up to fetch openid-configuration)
+-  app.locals.initFunction = () => oidc.initialize()
++  app.locals.initFunction = async () => {
++    await oidc.initialize()
++    // [issue-68 spike patch] @solid/oidc-op's Provider never assigns
++    // `serverUri` to itself, so `defaultRsUri` (BaseRequest) is always
++    // undefined and the IdP issues access tokens with aud=[client_id] only.
++    // The pod's own resource server (oidc-rs) then rejects them: the
++    // audience filter requires an aud entry matching the serverUri origin.
++    // Set it once, after init — BaseRequest reads provider.serverUri per
++    // request, so every token issued from now on carries the pod origin.
++    if (oidc.provider && !oidc.provider.serverUri) {
++      oidc.provider.serverUri = argv.host.serverUri
++    }
++  }
+ 
+   // Attach the OIDC API
+   app.use('/', middleware(oidc))

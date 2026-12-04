@@ -1,0 +1,40 @@
+# Local spike image: Solid Node Server v6 (nodeSolidServer/node-solid-server @ e0ee057)
+# serving plain HTTP so the OIDC + ACL spike can be driven by curl and a real
+# browser. Differs from the upstream Dockerfile (HTTPS 8443 + self-signed cert)
+# in: plain HTTP on container port 3000, serverUri set from the POD_HOST build
+# arg (the pod host's LAN address), and dbPath moved under ./data so OIDC state
+# (registered clients, keypair) survives on the persistent volume.
+FROM node:lts
+ARG POD_HOST
+
+WORKDIR /usr/src/app
+COPY package.json package-lock.json ./
+RUN npm ci
+COPY . .
+
+# Spike config (plain HTTP; data + db under ./data -> the named volume)
+RUN cat > config.json <<'EOF'
+{
+  "root": "./data",
+  "port": "3656",
+  "serverUri": "http://PLACEHOLDER_HOST:3656",
+  "webid": true,
+  "mount": "/",
+  "configPath": "./config",
+  "dbPath": "./data/.db",
+  "multiuser": true,
+  "corsProxy": "/proxy",
+  "enforceToc": false,
+  "disablePasswordChecks": false,
+  "supportEmail": "you@example.com",
+  "server": {
+    "name": "NeuralNexus Solid Pod",
+    "description": "Self-hosted Solid pod (issue #68 spike)"
+  }
+}
+EOF
+RUN sed -i "s/PLACEHOLDER_HOST/${POD_HOST}/" config.json
+RUN mkdir -p data
+
+EXPOSE 3000
+CMD npm run solid start
